@@ -6,3 +6,4 @@ config/gcloud/
 
 # will be generated
 config/jj/config.toml
+config/git/config

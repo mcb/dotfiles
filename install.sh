@@ -1,70 +1,129 @@
-dotfiles_dir=~/.dotfiles
-template_dir=~/.dotfiles/templates
-package_path=''
-package_command=''
+#!/usr/bin/env bash
+
+dotfiles_dir="$HOME/.dotfiles"
+template_dir="$dotfiles_dir/templates"
 
 #=============
 # Clean all existing resources
 #=============
 
+# Remove symlinks only. Real files/directories are left alone so existing
+# local configuration is never deleted.
 Cleanup()
 {
-  echo "Removing all existing config files"
+  echo "Removing existing symlinks"
 
-  rm -rf ~/.vim > /dev/null 2>&1
-  rm -rf ~/.vimrc > /dev/null 2>&1
-  rm -rf ~/.zsh > /dev/null 2>&1
-  rm -rf ~/.zshrc > /dev/null 2>&1
-  # rm -rf ~/.gitconfig > /dev/null 2>&1
-  rm -rf ~/.config > /dev/null 2>&1
+  # ~/.vim and ~/.vimrc are listed only to clear links from older versions.
+  # Vim reads ~/.config/vim/vimrc itself, but only if neither of them exists.
+  for f in ~/.vim ~/.vimrc ~/.zsh ~/.zshrc ~/.config; do
+    if [ -L "$f" ]; then
+      rm "$f"
+    elif [ -e "$f" ]; then
+      echo "Skipping $f: not a symlink"
+    fi
+  done
 }
 
 #=============
 # Create symlinks in the home folder
 #=============
-Symlink() 
+
+# link <source> <destination>
+# An existing real file/directory is moved aside instead of being linked into
+# or overwritten. -n stops ln from descending into an existing directory link.
+link()
+{
+  local src="$1" dest="$2"
+  if [ -e "$dest" ] && [ ! -L "$dest" ]; then
+    local backup="$dest.bak.$(date +%Y%m%d%H%M%S)"
+    echo "Moving existing $dest to $backup"
+    mv "$dest" "$backup"
+  fi
+  ln -sfn "$src" "$dest"
+}
+
+Symlink()
 {
   echo "Creating all symlinks"
-  ln -sf $dotfiles_dir/vim ~/.vim
-  ln -sf $dotfiles_dir/zsh ~/.zsh
-  ln -sf $dotfiles_dir/zshrc ~/.zshrc
-  ln -sf $dotfiles_dir/config ~/.config
+  link "$dotfiles_dir/zsh" ~/.zsh
+  link "$dotfiles_dir/zshrc" ~/.zshrc
+  link "$dotfiles_dir/config" ~/.config
 }
 
 #=============
-# Create personalized gitconfig
+# Create personalized git and jj config
 #=============
 
-Vcs() {
-  echo "Personalizing your jj/git(hub) experience"
-  read -p "Your Full Name: " name
-  read -p "Your Github ID: " id
-  read -p "Your Github Username: " username
-
-  export name id username
-  # cat $template_dir/gitconfig | envsubst > ~/.gitconfig
-  mkdir -p ~/.config/jj
-  cat $template_dir/jjconfig | envsubst > ~/.config/jj/config.toml
+# render_template <template> <destination>
+# Substitutes only the listed variables, so other $ strings stay untouched.
+render_template()
+{
+  local template="$1" dest="$2" answer
+  if [ -e "$dest" ]; then
+    read -r -p "$dest exists. Overwrite? [y/N] " answer
+    case "$answer" in
+      [yY]*) ;;
+      *) echo "Keeping existing $dest"; return;;
+    esac
+  fi
+  mkdir -p "$(dirname "$dest")"
+  envsubst '$name $id $username $HOME' < "$template" > "$dest"
 }
 
-Packages() {
-  echo "Installing listed packages based on profile. Do you want to use this computer for work or private? Please type in the number of the option."
-  if [[ "$OSTYPE" == "darwin"* ]]; then
-    package_path='ports'
-    package_command='sudo port install'
-  elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-    package_path='apt'
-    package_command='sudo apt install -y'
-  else
-    echo "Unkown OS."
+Vcs()
+{
+  if ! command -v envsubst > /dev/null 2>&1; then
+    echo "envsubst not found. Install gettext (macports) or gettext-base (apt)."
     exit 1
   fi
+
+  echo "Personalizing your jj/git(hub) experience"
+  read -r -p "Your Full Name: " name
+  read -r -p "Your Github ID: " id
+  read -r -p "Your Github Username: " username
+
+  export name id username
+
+  # git config goes to the XDG location, which git merges with ~/.gitconfig,
+  # so an employer-managed ~/.gitconfig cannot overwrite it.
+  # ~/.config is a symlink into the repo; both files are listed in .gitignore.
+  render_template "$template_dir/gitconfig" ~/.config/git/config
+  render_template "$template_dir/jjconfig" ~/.config/jj/config.toml
+}
+
+#=============
+# Install packages
+#=============
+
+Packages()
+{
+  local package_path package_command wp list pkgs=() p
+
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    package_path='ports'
+    package_command=(sudo port install)
+  elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
+    package_path='apt'
+    package_command=(sudo apt install -y)
+  else
+    echo "Unknown OS."
+    exit 1
+  fi
+
+  echo "Installing listed packages based on profile. Do you want to use this computer for work or private? Please type in the number of the option."
   select wp in "Work" "Private"; do
     case $wp in
-      Work ) for p in $(cat $dotfiles_dir/$package_path/packages.work); do $package_command $p; done; break;;
-      Private ) for p in $(cat $dotfiles_dir/$package_path/packages.private); do $package_command $p; done; break;;
+      Work ) list="$dotfiles_dir/$package_path/packages.work"; break;;
+      Private ) list="$dotfiles_dir/$package_path/packages.private"; break;;
     esac
   done
+
+  # one name per line; blank lines and # comments are ignored
+  while IFS= read -r p; do
+    [[ -z "$p" || "$p" == \#* ]] || pkgs+=("$p")
+  done < "$list"
+
+  "${package_command[@]}" "${pkgs[@]}"
 }
 
 Help()
@@ -72,22 +131,20 @@ Help()
   echo "Usage:"
   echo
   echo "-h   Print this help"
-  echo "-a   Perform all setup steps"
-  echo "-g   Set up personalised jj/gitconfig"
-  echo "-p   Set up packages from list"
-  echo "-r   Remove all existing resources"
+  echo "-a   Perform all setup steps (remove links, symlinks, packages, git/jj config)"
+  echo "-g   Set up personalised git/jj config"
+  echo "-p   Install packages from list"
+  echo "-r   Remove existing symlinks"
   echo "-l   Set up symlinks"
   echo
 }
-
-
 
 while getopts ":hagprl" option; do
    case $option in
       h) # display Help
          Help
          exit;;
-      a) # perform all actions except for Brew
+      a) # perform all actions
          Cleanup
          Symlink
          Packages
@@ -99,7 +156,7 @@ while getopts ":hagprl" option; do
       p) # Set up Packages
          Packages
          exit;;
-      r) # Remove all existing resources
+      r) # Remove existing symlinks
          Cleanup
          exit;;
       l) # Symlink creation
@@ -108,7 +165,7 @@ while getopts ":hagprl" option; do
      \?) # Invalid option
          echo "Error: Invalid option"
          Help
-         exit;;
+         exit 1;;
    esac
 done
 

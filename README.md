@@ -8,9 +8,11 @@ These are config files to set up a system the way I like it.
 ```
 git clone git://github.com/mcb/dotfiles ~/.dotfiles
 cd ~/.dotfiles
-./install.sh -a
-./install.sh -g # to set up jj config
-./install.sh -m # to install macports/apt resources, will require macports on mac or debian installation
+./install.sh -a # symlinks, packages (macports/apt) and git/jj config in one go
+# or run the steps separately:
+./install.sh -l # symlinks only
+./install.sh -p # packages only, requires macports on mac or apt on debian
+./install.sh -g # git/jj config only, requires envsubst (gettext)
  ```
   
 ## Deprecated: Vim Plugins
