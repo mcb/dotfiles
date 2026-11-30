@@ -1,6 +1,5 @@
 ripgrep
 coreutils
-python313
 python314
 jujutsu
 nmap
@@ -15,4 +14,6 @@ watch
 uv
 confluent-cli
 google-cloud-sdk
-
+cargo
+marksman
+elixir
